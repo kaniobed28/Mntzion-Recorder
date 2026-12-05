@@ -1,9 +1,14 @@
 package com.mntzion.recorder.win
 
+import com.mntzion.recorder.core.CameraShape
+import com.mntzion.recorder.core.CameraSize
 import com.mntzion.recorder.core.CaptureMode
 import com.mntzion.recorder.core.Corner
 import com.mntzion.recorder.core.Quality
 import com.mntzion.recorder.core.RecorderSettings
+import com.mntzion.recorder.core.Region
+import com.mntzion.recorder.core.ScreenArea
+import com.mntzion.recorder.core.WindowInfo
 import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Shell32Util
 import java.io.File
@@ -32,6 +37,18 @@ class SettingsStore(
             countdownSeconds = int("countdown", d.countdownSeconds).coerceIn(0, 10),
             minimizeWhileRecording = bool("minimize", d.minimizeWhileRecording),
             outputDir = p.getProperty("outputDir")?.takeIf { it.isNotBlank() } ?: defaultOutputDir(),
+            area = ScreenArea.entries.find { it.name == p.getProperty("area") } ?: d.area,
+            region = p.getProperty("region")?.let(::parseRegion),
+            // The handle is found again by title once the window list is read.
+            window = p.getProperty("window")?.let { WindowInfo(0, it) },
+            cameraSize = CameraSize.entries.find { it.name == p.getProperty("cameraSize") } ?: d.cameraSize,
+            cameraShape = CameraShape.entries.find { it.name == p.getProperty("cameraShape") } ?: d.cameraShape,
+            cameraPreview = bool("cameraPreview", d.cameraPreview),
+            noiseRemoval = bool("noiseRemoval", d.noiseRemoval),
+            duckComputerSound = bool("duck", d.duckComputerSound),
+            separateTracks = bool("separateTracks", d.separateTracks),
+            floatingControls = bool("floatingControls", d.floatingControls),
+            highlightClicks = bool("highlightClicks", d.highlightClicks),
         )
     }
 
@@ -50,10 +67,26 @@ class SettingsStore(
         p["countdown"] = s.countdownSeconds.toString()
         p["minimize"] = s.minimizeWhileRecording.toString()
         p["outputDir"] = s.outputDir
+        p["area"] = s.area.name
+        s.region?.let { p["region"] = "${it.x},${it.y},${it.width},${it.height}" }
+        s.window?.let { p["window"] = it.title }
+        p["cameraSize"] = s.cameraSize.name
+        p["cameraShape"] = s.cameraShape.name
+        p["cameraPreview"] = s.cameraPreview.toString()
+        p["noiseRemoval"] = s.noiseRemoval.toString()
+        p["duck"] = s.duckComputerSound.toString()
+        p["separateTracks"] = s.separateTracks.toString()
+        p["floatingControls"] = s.floatingControls.toString()
+        p["highlightClicks"] = s.highlightClicks.toString()
         runCatching {
             file.parentFile.mkdirs()
             file.writer().use { p.store(it, "Mntzion Recorder") }
         }
+    }
+
+    private fun parseRegion(text: String): Region? {
+        val n = text.split(',').mapNotNull { it.trim().toIntOrNull() }
+        return if (n.size == 4 && n[2] > 0 && n[3] > 0) Region(n[0], n[1], n[2], n[3]) else null
     }
 
     private fun defaultOutputDir(): String {

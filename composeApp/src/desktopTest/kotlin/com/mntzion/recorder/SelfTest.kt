@@ -2,11 +2,17 @@ package com.mntzion.recorder
 
 import com.mntzion.recorder.audio.AudioKind
 import com.mntzion.recorder.audio.AudioSource
+import com.mntzion.recorder.core.CameraShape
 import com.mntzion.recorder.core.CaptureMode
 import com.mntzion.recorder.core.RecorderSettings
+import com.mntzion.recorder.core.Region
 import com.mntzion.recorder.video.Ffmpeg
 import com.mntzion.recorder.video.Probe
+import com.mntzion.recorder.video.ScreenSource
 import com.mntzion.recorder.video.Session
+import com.mntzion.recorder.win.Desktops
+import com.sun.jna.Native
+import com.sun.jna.Pointer
 import java.awt.Color
 import java.io.File
 import javax.sound.sampled.AudioFormat
@@ -20,7 +26,8 @@ import kotlin.system.exitProcess
 /**
  * End-to-end check on real hardware: records the screen while a window flashes white and a quiet
  * tone plays at the same moment, twice, with a pause in between. Arguments: output folder, then
- * optionally a capture mode name, the start of a camera name, and "mic" to mix in the microphone.
+ * optionally a capture mode name, the start of a camera name, and any of: mic, area, window,
+ * circle, voice (noise removal, lowering and separate tracks).
  */
 fun main(args: Array<String>) {
     val outputDir = File(args.getOrElse(0) { "build/selftest" }).absoluteFile.apply { mkdirs() }
@@ -38,21 +45,30 @@ fun main(args: Array<String>) {
     println("Microphone: ${mic.deviceName}  error=${mic.error}  peak=${mic.peak}")
 
     // The microphone is left out of the file so the check measures computer sound alone.
-    val settings = RecorderSettings(mode = mode, camera = args.getOrNull(2)?.let { want -> cameras.first { it.startsWith(want) } } ?: cameras.firstOrNull(), microphone = args.getOrNull(3) == "mic", outputDir = outputDir.path)
-    val session = Session(ffmpeg, engine, settings, system, mic.takeIf { settings.microphone })
+    val flags = args.drop(3).toSet()
+    val frame = flashWindow()
+    val settings = RecorderSettings(
+        mode = mode, camera = args.getOrNull(2)?.let { want -> cameras.first { it.startsWith(want) } } ?: cameras.firstOrNull(), microphone = "mic" in flags || "voice" in flags, outputDir = outputDir.path,
+        cameraShape = if ("circle" in flags) CameraShape.Circle else CameraShape.Rectangle,
+        noiseRemoval = "voice" in flags, duckComputerSound = "voice" in flags, separateTracks = "voice" in flags,
+    )
+    val (width, height) = Desktops.displaySize(0)
+    val source = when {
+        "window" in flags -> {
+            val handle = Pointer.nativeValue(Native.getWindowPointer(frame))
+            val size = Desktops.windowSize(handle)!!
+            println("Window $handle is ${size.first}x${size.second}; listed apps: ${Desktops.windows().map { it.title.take(30) }}")
+            ScreenSource.Window(handle, size.first, size.second)
+        }
+        "area" in flags -> {
+            val region = Region((width - 1280) / 2, (height - 720) / 2, 1280, 720)
+            ScreenSource.Display(0, region.width, region.height, region)
+        }
+        else -> ScreenSource.Display(0, width, height)
+    }
+    val session = Session(ffmpeg, engine, settings, system, mic.takeIf { settings.microphone }, source)
 
     fun flashAndBeep() {
-        lateinit var frame: JFrame
-        SwingUtilities.invokeAndWait {
-            frame = JFrame().apply {
-                isUndecorated = true
-                isAlwaysOnTop = true
-                contentPane.background = Color.BLACK
-                setSize(900, 600)
-                setLocationRelativeTo(null)
-                isVisible = true
-            }
-        }
         val format = AudioFormat(48000f, 16, 1, true, false)
         val line = AudioSystem.getSourceDataLine(format).apply { open(format, 9600); start() }
         val tone = ByteArray(24000 * 2)
@@ -68,7 +84,6 @@ fun main(args: Array<String>) {
         SwingUtilities.invokeLater { frame.contentPane.background = Color.BLACK }
         Thread.sleep(800)
         line.close()
-        SwingUtilities.invokeAndWait { frame.dispose() }
     }
 
     session.startSegment()
@@ -89,4 +104,20 @@ fun main(args: Array<String>) {
     println("Saved: ${output.absolutePath}")
     println("Expected length: $expected ms, size ${output.length()} bytes, parts folder left: ${session.workDir.exists()}")
     exitProcess(0)
+}
+
+/** Stays up for the whole run, so that it can also be recorded as a single window. */
+private fun flashWindow(): JFrame {
+    lateinit var frame: JFrame
+    SwingUtilities.invokeAndWait {
+        frame = JFrame("Mntzion flash test").apply {
+            isUndecorated = true
+            isAlwaysOnTop = true
+            contentPane.background = Color.BLACK
+            setSize(900, 600)
+            setLocationRelativeTo(null)
+            isVisible = true
+        }
+    }
+    return frame
 }

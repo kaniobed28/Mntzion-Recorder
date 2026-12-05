@@ -42,3 +42,9 @@ internal fun PlayGlyph() = Canvas(Modifier.size(14.dp)) {
     }
     drawPath(path, TextMain)
 }
+
+@Composable
+internal fun MoreGlyph() = Canvas(Modifier.size(16.dp)) {
+    val radius = 1.7.dp.toPx()
+    for (x in listOf(0.15f, 0.5f, 0.85f)) drawCircle(TextMain, radius, Offset(size.width * x, size.height / 2))
+}

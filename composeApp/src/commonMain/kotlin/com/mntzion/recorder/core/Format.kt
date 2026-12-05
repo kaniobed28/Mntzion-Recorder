@@ -20,3 +20,6 @@ fun formatSize(bytes: Long): String {
         else -> "${(bytes + 1023) / 1024} KB"
     }
 }
+
+/** A point within a recording, to a tenth of a second. */
+fun formatPosition(ms: Long): String = "${formatDuration(ms)}.${ms % 1000 / 100}"

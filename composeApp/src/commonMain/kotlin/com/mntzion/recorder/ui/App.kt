@@ -1,5 +1,6 @@
 package com.mntzion.recorder.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,8 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,17 +31,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mntzion.recorder.core.CameraShape
+import com.mntzion.recorder.core.CameraSize
 import com.mntzion.recorder.core.CaptureMode
 import com.mntzion.recorder.core.Corner
 import com.mntzion.recorder.core.Quality
 import com.mntzion.recorder.core.Recorder
+import com.mntzion.recorder.core.RecorderSettings
 import com.mntzion.recorder.core.RecorderState
+import com.mntzion.recorder.core.ScreenArea
 import com.mntzion.recorder.core.Status
 import com.mntzion.recorder.core.formatDuration
 import com.mntzion.recorder.core.formatSize
@@ -49,19 +54,25 @@ import com.mntzion.recorder.core.formatSize
 @Composable
 fun App(recorder: Recorder) = RecorderTheme {
     val state by recorder.state.collectAsState()
+    val editing by recorder.editor.state.collectAsState()
     Surface(Modifier.fillMaxSize(), color = Background) {
-        Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(
-                Modifier.weight(0.52f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PictureCard(recorder, state)
-                SoundCard(recorder, state)
-                OptionsCard(recorder, state)
-            }
-            Column(Modifier.weight(0.48f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ControlPanel(recorder, state)
-                Library(recorder, state, Modifier.weight(1f))
+        val edited = editing
+        if (edited != null) {
+            EditorScreen(recorder, edited)
+        } else {
+            Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    Modifier.weight(0.52f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PictureCard(recorder, state)
+                    SoundCard(recorder, state)
+                    OptionsCard(recorder, state)
+                }
+                Column(Modifier.weight(0.48f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ControlPanel(recorder, state)
+                    Library(recorder, state, Modifier.weight(1f))
+                }
             }
         }
     }
@@ -74,21 +85,78 @@ private fun PictureCard(recorder: Recorder, state: RecorderState) = Card("PICTUR
     val s = state.settings
     val enabled = state.editable
     Segmented(CaptureMode.entries, s.mode, { it.label }, enabled) { mode -> recorder.updateSettings { it.copy(mode = mode) } }
-    if (s.mode.usesScreen && state.displays.size > 1) {
+    if (s.mode.usesScreen) ScreenOptions(recorder, state, enabled)
+    if (s.mode.usesCamera) CameraOptions(recorder, state, enabled)
+    Segmented(Quality.entries, s.quality, { it.label }, enabled) { q -> recorder.updateSettings { it.copy(quality = q) } }
+}
+
+@Composable
+private fun ScreenOptions(recorder: Recorder, state: RecorderState, enabled: Boolean) {
+    val s = state.settings
+    Picker("Record", ScreenArea.entries, s.area, { it.label }, "", enabled) { area ->
+        recorder.updateSettings { it.copy(area = area) }
+        if (area == ScreenArea.Window) recorder.refreshWindows()
+        if (area == ScreenArea.Region && s.region == null) recorder.startRegionSelection()
+    }
+    if (s.area != ScreenArea.Window && state.displays.size > 1) {
         Picker("Display", state.displays.indices.toList(), s.display, { i -> state.displays.getOrElse(i) { "" } }, "", enabled) { d ->
-            recorder.updateSettings { it.copy(display = d) }
+            // An area belongs to the display it was drawn on.
+            recorder.updateSettings { it.copy(display = d, region = if (d == it.display) it.region else null) }
         }
     }
-    if (s.mode.usesCamera) {
-        Picker("Camera", state.cameras, s.camera, { it }, "No camera found", enabled) { c -> recorder.updateSettings { it.copy(camera = c) } }
-        if (s.mode == CaptureMode.ScreenWithCamera) {
-            Picker("Position", Corner.entries, s.cameraCorner, { it.label }, "", enabled) { c ->
-                recorder.updateSettings { it.copy(cameraCorner = c) }
+    when (s.area) {
+        ScreenArea.Full -> Unit
+        ScreenArea.Region -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton(if (s.region == null) "Select area" else "Change area", enabled, onClick = recorder::startRegionSelection)
+            Text(s.region?.let { "${it.width} x ${it.height} pixels" } ?: "No area selected yet", fontSize = 12.sp, color = TextDim)
+        }
+        ScreenArea.Window -> {
+            Picker("Window", state.windows, s.window?.takeIf { it in state.windows }, { it.title }, "Choose a window", enabled) { w ->
+                recorder.updateSettings { it.copy(window = w) }
+            }
+            Row { SmallButton("Refresh list", enabled, onClick = recorder::refreshWindows) }
+        }
+    }
+}
+
+@Composable
+private fun CameraOptions(recorder: Recorder, state: RecorderState, enabled: Boolean) {
+    val s = state.settings
+    Picker("Camera", state.cameras, s.camera, { it }, "No camera found", enabled) { c -> recorder.updateSettings { it.copy(camera = c) } }
+    if (s.mode == CaptureMode.ScreenWithCamera) {
+        Picker("Position", Corner.entries, s.cameraCorner, { it.label }, "", enabled) { c ->
+            recorder.updateSettings { it.copy(cameraCorner = c) }
+        }
+        Segmented(CameraSize.entries, s.cameraSize, { it.label }, enabled) { v -> recorder.updateSettings { it.copy(cameraSize = v) } }
+        Segmented(CameraShape.entries, s.cameraShape, { it.label }, enabled) { v -> recorder.updateSettings { it.copy(cameraShape = v) } }
+    }
+    Toggle("Camera preview", state.previewError ?: "", s.cameraPreview, enabled) { on ->
+        recorder.updateSettings { it.copy(cameraPreview = on) }
+    }
+    if (s.cameraPreview && s.camera != null) CameraPreview(recorder, s)
+    Row { SmallButton("Rescan cameras", enabled, onClick = recorder::refreshDevices) }
+}
+
+/** What the camera sees, cut to the shape it will have in the video. */
+@Composable
+private fun CameraPreview(recorder: Recorder, s: RecorderSettings) {
+    val frame by recorder.preview.collectAsState()
+    val circle = s.mode == CaptureMode.ScreenWithCamera && s.cameraShape == CameraShape.Circle
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val picture = frame
+        val ratio = if (circle) 1f else picture?.let { it.width.toFloat() / it.height } ?: (16f / 9f)
+        Box(
+            Modifier.width(if (circle) 180.dp else 300.dp).aspectRatio(ratio)
+                .clip(if (circle) CircleShape else RoundedCornerShape(10.dp)).background(Background),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (picture == null) {
+                Text("Waiting for the camera", fontSize = 12.sp, color = TextDim, textAlign = TextAlign.Center)
+            } else {
+                Image(picture, "Camera preview", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
-        Row { SmallButton("Rescan cameras", enabled, onClick = recorder::refreshDevices) }
     }
-    Segmented(Quality.entries, s.quality, { it.label }, enabled) { q -> recorder.updateSettings { it.copy(quality = q) } }
 }
 
 @Composable
@@ -116,7 +184,16 @@ private fun SoundCard(recorder: Recorder, state: RecorderState) = Card("SOUND") 
     if (s.microphone) {
         LevelMeter(levels.microphone)
         VolumeSlider(s.micVolume, enabled) { v -> recorder.updateSettings { it.copy(micVolume = v) } }
+        Toggle("Remove background noise", "Takes hiss and hum out of your voice", s.noiseRemoval, enabled) { on ->
+            recorder.updateSettings { it.copy(noiseRemoval = on) }
+        }
         if (s.systemAudio) {
+            Toggle("Lower computer sound while I talk", "Best with headphones", s.duckComputerSound, enabled) { on ->
+                recorder.updateSettings { it.copy(duckComputerSound = on) }
+            }
+            Toggle("Keep separate sound tracks", "Also saves voice and computer sound apart, for editing", s.separateTracks, enabled) { on ->
+                recorder.updateSettings { it.copy(separateTracks = on) }
+            }
             Text("Wear headphones so the microphone does not pick up the computer sound a second time.", fontSize = 12.sp, color = TextDim)
         }
     }
@@ -131,6 +208,17 @@ private fun OptionsCard(recorder: Recorder, state: RecorderState) = Card("OPTION
     }
     Toggle("Minimise while recording", "Keeps this window out of the video", s.minimizeWhileRecording, enabled) { on ->
         recorder.updateSettings { it.copy(minimizeWhileRecording = on) }
+    }
+    Toggle("Floating controls", "Timer, pause and stop on screen, hidden from the video", s.floatingControls, enabled) { on ->
+        recorder.updateSettings { it.copy(floatingControls = on) }
+    }
+    if (s.mode.usesScreen) {
+        val windowOnly = s.area == ScreenArea.Window
+        Toggle(
+            "Highlight mouse clicks",
+            if (windowOnly) "Not available when recording one window" else "Draws a ring wherever you click",
+            s.highlightClicks && !windowOnly, enabled && !windowOnly,
+        ) { on -> recorder.updateSettings { it.copy(highlightClicks = on) } }
     }
     Column {
         Text("Save to", fontSize = 13.sp, color = TextDim)
@@ -218,35 +306,6 @@ private fun ControlPanel(recorder: Recorder, state: RecorderState) {
             ) {
                 Text(notice.text, Modifier.weight(1f).padding(end = 8.dp), fontSize = 12.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
                 SmallButton("Dismiss", onClick = recorder::dismissNotice)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Library(recorder: Recorder, state: RecorderState, modifier: Modifier) {
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("RECORDINGS", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextDim)
-        if (state.recordings.isEmpty()) {
-            Text("Your videos will appear here.", fontSize = 13.sp, color = TextDim)
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(state.recordings, key = { it.path }) { recording ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(PanelHigh)
-                        .clickable { recorder.play(recording) }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PlayGlyph()
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(recording.name.removeSuffix(".mp4"), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(formatSize(recording.sizeBytes), fontSize = 11.sp, color = TextDim)
-                    }
-                    SmallButton("Show", color = Panel, onClick = { recorder.reveal(recording) })
-                }
             }
         }
     }

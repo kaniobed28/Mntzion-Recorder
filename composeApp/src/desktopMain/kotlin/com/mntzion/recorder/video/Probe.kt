@@ -21,7 +21,7 @@ object Probe {
     ).exitCode == 0
 
     private fun grabs(ffmpeg: Ffmpeg, grabber: Grabber, encoder: Encoder) = ffmpeg.run(
-        listOf("-loglevel", "error") + Commands.screenInput(grabber, 0, 30) +
+        listOf("-loglevel", "error") + Commands.screenInput(grabber, ScreenSource.Display(0, 0, 0), 30) +
             listOf("-frames:v", "5", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12") +
             encoder.args(Quality.High) + listOf("-f", "null", "-"),
         timeoutSeconds = 20,

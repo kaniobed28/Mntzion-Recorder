@@ -47,13 +47,14 @@ class CommandsTest {
         """.trimIndent()
         assertEquals(CameraFormat(1280, 720, 30, true), Commands.bestCameraFormat(options))
         assertEquals(null, Commands.bestCameraFormat("nothing useful"))
+        assertEquals(null, Commands.bestCameraFormat("pixel_format=nv12  min s=1920x1080 fps=60.0002 max s=1920x1080 fps=60.0002"))
     }
 
     @Test
     fun bothSoundSourcesAreMixed() {
         val args = Commands.mux(
             File("v.mkv"),
-            listOf(AudioInput(File("s.wav"), 0.5, 1f), AudioInput(File("m.wav"), 0.5, 1.5f)),
+            listOf(AudioInput(File("s.wav"), 0.5, 1f), AudioInput(File("m.wav"), 0.5, 1.5f, voice = true)),
             10.0,
             File("o.mkv"),
         )
