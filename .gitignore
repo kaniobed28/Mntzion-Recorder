@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+*.log
+local.properties
+# Large binary: see README for where to get it.
+composeApp/resources/windows-x64/ffmpeg.exe
