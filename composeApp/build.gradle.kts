@@ -46,6 +46,7 @@ compose.desktop {
             // ffmpeg.exe lives in resources/windows-x64 and ships inside the app.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             windows {
+                iconFile.set(project.file("icons/app.ico"))
                 menu = true
                 shortcut = true
                 perUserInstall = true
